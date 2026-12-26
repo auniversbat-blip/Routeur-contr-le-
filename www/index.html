@@ -72,7 +72,7 @@ button{background:#0E7C86;color:#fff;border:0;border-radius:10px;padding:12px 16
 </main>
 <script>
 var $=function(id){return document.getElementById(id)};
-var S={ip:localStorage.getItem('cr_ip')||'192.168.0.1',user:localStorage.getItem('cr_user')||'admin',pass:localStorage.getItem('cr_pass')||'',cookie:''};
+var S={ip:localStorage.getItem('cr_ip')||'192.168.0.1',user:localStorage.getItem('cr_user')||'admin',pass:localStorage.getItem('cr_pass')||'',cookie:'',csrf:'',api:null};
 $('ip').value=S.ip;$('ip2').value=S.ip;$('user').value=S.user;$('pass').value=S.pass;
 $('quota').value=localStorage.getItem('cr_quota')||'';
 function setIp(v){$('ip').value=v}
@@ -90,10 +90,16 @@ async function req(path,opts){opts=opts||{};var url=base()+path;
  var ctl=new AbortController();var to=setTimeout(function(){ctl.abort()},8000);
  try{var r=await fetch(url,Object.assign({signal:ctl.signal,credentials:'include'},opts));clearTimeout(to);return r}
  catch(e){clearTimeout(to);throw new Error('Routeur injoignable à '+S.ip+' ('+((e&&e.name)||'')+': '+((e&&e.message)||e)+') — vérifiez que vous êtes sur son Wi-Fi et que l\'IP est correcte.')}}
-async function goformGet(cmd){var r=await req('/goform/goform_get_cmd_process?isTest=false&cmd='+encodeURIComponent(cmd)+(cmd.indexOf(',')>-1?'&multi_data=1':'')+'&_='+Date.now());var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
-async function goformPost(params,endpoint){if(params.goformId&&params.goformId!=='LOGIN'&&!params.AD){var ad=await computeAD();if(ad)params=Object.assign({},params,{AD:ad})}var body=new URLSearchParams(Object.assign({isTest:'false'},params));
- var r=await req(endpoint||'/goform/goform_set_cmd_process',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
+function apiPaths(){return S.api||{get:'/reqproc/proc_get',post:'/reqproc/proc_post'}}
+async function goformGet(cmd){var a=apiPaths();var r=await req(a.get+'?isTest=false&cmd='+encodeURIComponent(cmd)+(cmd.indexOf(',')>-1?'&multi_data=1':'')+'&_='+Date.now());var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
+async function goformPost(params,endpoint){var a=apiPaths();var isLogin=params.goformId==='LOGIN';
+ if(!endpoint&&a.post.indexOf('reqproc')>-1){params=Object.assign({},params,{CSRFToken:isLogin?'':(S.csrf||'')})}
+ if(params.goformId&&params.goformId!=='LOGIN'&&a.post.indexOf('goform')>-1&&!params.AD){var ad=await computeAD();if(ad)params=Object.assign({},params,{AD:ad})}
+ var body=new URLSearchParams(Object.assign({isTest:'false'},params));
+ var hd={'Content-Type':'application/x-www-form-urlencoded'};if(S.csrf&&!isLogin)hd['CSRFToken']=S.csrf;
+ var r=await req(endpoint||a.post,{method:'POST',headers:hd,body:body.toString()});
  var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
+function cleanRes(res){if(!res)return 'aucune réponse';if(res.raw)return 'page HTML (endpoint refusé)';if(res.result!==undefined)return 'code '+res.result;return 'réponse reçue'}
 function b64(s){return btoa(unescape(encodeURIComponent(s)))}
 
 function sha256(ascii){function rr(v,a){return(v>>>a)|(v<<(32-a))}var mp=Math.pow,mw=mp(2,32),i,j,result='';var words=[],abl=ascii.length*8;var hash=sha256.h=sha256.h||[],k=sha256.k=sha256.k||[];var pc=k.length;var ic={};for(var cand=2;pc<64;cand++){if(!ic[cand]){for(i=0;i<313;i+=cand)ic[i]=cand;hash[pc]=(mp(cand,.5)*mw)|0;k[pc++]=(mp(cand,1/3)*mw)|0}}
@@ -102,38 +108,44 @@ words[words.length]=(abl/mw)|0;words[words.length]=abl;for(j=0;j<words.length;){
 for(i=0;i<8;i++)hash[i]=(hash[i]+oh[i])|0}
 for(i=0;i<8;i++){for(j=3;j+1;j--){var b=(hash[i]>>(j*8))&255;result+=((b<16)?0:'')+b.toString(16)}}return result}
 function SHA(s){return sha256(s).toUpperCase()}
-async function fetchLD(){try{var d=await goformGet('LD');return (d&&d.LD)||''}catch(e){return ''}}
-async function computeAD(){try{var d=await goformGet('RD,wa_inner_version,cr_version');if(d&&d.RD)return SHA(SHA((d.wa_inner_version||'')+(d.cr_version||''))+d.RD)}catch(e){}return ''}
-async function connect(){S.ip=$('ip').value.trim();S.user=$('user').value.trim()||'admin';S.pass=$('pass').value;
+async function tryJson(path){try{var r=await req(path);var t=await r.text();try{return JSON.parse(t)}catch(e){return null}}catch(e){return null}}
+async function connect(){S.ip=$('ip').value.trim();S.user=$('user').value.trim()||'admin';S.pass=$('pass').value;S.cookie='';S.csrf='';S.api=null;
  localStorage.setItem('cr_ip',S.ip);localStorage.setItem('cr_user',S.user);localStorage.setItem('cr_pass',S.pass);$('ip2').value=S.ip;
  show('lerr','');show('lok','Connexion en cours…');
- var lastErr='',lastRes=null,attempts=[];
- // 1) Schéma ZTE/ZLT: LD frais par tentative, SHA256(SHA256(pass)+LD) majuscules
- for(var ai=0;ai<3;ai++){
-  var ld=await fetchLD();
-  var hp=ld?SHA(SHA(S.pass)+ld):SHA(S.pass);
-  var v=ai===0?{goformId:'LOGIN',user:S.user,password:hp}:ai===1?{goformId:'LOGIN',username:S.user,password:hp}:{goformId:'LOGIN',password:hp};
-  try{var res=await goformPost(v,'/goform/goform_set_cmd_process');lastRes=res;attempts.push('hash'+ai+':'+JSON.stringify(res));
-   if(res&&(res.result==='0'||res.result===0||res.result==='success')){show('lok','Connecté au routeur.');enter();return}
-   if(ai===0&&res&&res.result==='0')break;
-  }catch(e){lastErr=e.message;attempts.push('hash'+ai+':'+e.message)}
+ var notes=[];
+ // 1) Tozed/ZLT: GET /reqproc/proc_get?cmd=get_random_login
+ var rnd=await tryJson('/reqproc/proc_get?isTest=false&cmd=get_random_login&_='+Date.now());
+ if(rnd&&rnd.random_login!==undefined){
+  S.api={get:'/reqproc/proc_get',post:'/reqproc/proc_post'};
+  var hp=b64(sha256(String(rnd.random_login)+S.pass));
+  try{var res=await goformPost({goformId:'LOGIN',username:b64(S.user),password:hp});
+   notes.push('login: '+cleanRes(res));
+   if(res&&(res.result==='0'||res.result===0||res.result==='4'||res.result===4)){
+    var tk=await tryJson('/reqproc/proc_get?isTest=false&cmd=get_token&_='+Date.now());
+    if(tk&&tk.token)S.csrf=tk.token;
+    show('lok','Connecté au routeur.');enter();return}
+  }catch(e){notes.push('login: '+e.message)}
+  show('lok','');show('lerr','Le routeur a refusé la connexion ('+notes.join(' · ')+'). Vérifiez le mot de passe admin (celui de l\'admin officiel, pas le Wi-Fi). Attendez 1 minute avant de réessayer si plusieurs échecs.');return;
  }
- // 2) Replis anciens firmwares (une seule fois chacun)
- var fallbacks=[{goformId:'LOGIN',user:S.user,password:SHA(b64(S.pass))},{goformId:'LOGIN',user:S.user,password:b64(S.pass)}];
- for(var fi=0;fi<fallbacks.length;fi++){
-  try{var res2=await goformPost(fallbacks[fi],'/goform/goform_set_cmd_process');lastRes=res2;attempts.push('fb'+fi+':'+JSON.stringify(res2));
+ notes.push('proc_get: pas de réponse JSON');
+ // 2) Fallback ZTE classique: /goform/... + LD
+ var ld=await tryJson('/goform/goform_get_cmd_process?isTest=false&cmd=LD&_='+Date.now());
+ if(ld&&(ld.LD!==undefined||ld.result!==undefined)){
+  S.api={get:'/goform/goform_get_cmd_process',post:'/goform/goform_set_cmd_process'};
+  var hp2=ld.LD?SHA(SHA(S.pass)+ld.LD):SHA(b64(S.pass));
+  try{var res2=await goformPost({goformId:'LOGIN',user:S.user,password:hp2});
+   notes.push('login goform: '+cleanRes(res2));
    if(res2&&(res2.result==='0'||res2.result===0)){show('lok','Connecté au routeur.');enter();return}
-  }catch(e){lastErr=e.message}}
- window._attempts=attempts;
- show('lok','');
- if(lastRes)show('lerr','Refus du routeur. Tentatives: '+(window._attempts||[]).join(' | ').slice(0,500)+'. Si le mot de passe marche dans l\'admin officiel, envoyez cette capture.');
- else show('lerr',lastErr||'Routeur injoignable à '+S.ip)}
+  }catch(e){notes.push(e.message)}
+  show('lok','');show('lerr','Connexion refusée ('+notes.join(' · ')+'). Vérifiez le mot de passe admin.');return;
+ }
+ show('lok','');show('lerr','Routeur joint à '+S.ip+' mais API non reconnue ('+notes.join(' · ')+'). Ouvrez l\'admin officiel avec le bouton ci-dessus.')}
 function enter(){$('login').style.display='none';$('app').style.display='block';refresh()}
 function disconnect(){$('app').style.display='none';$('login').style.display='block'}
 function openAdmin(){S.ip=$('ip').value.trim();window.open(base()+'/','_blank')}
 async function refresh(){show('derr','');
  try{var cmds='signalbar,network_type,network_provider,ppp_status,battery_charging,battery_vol_percent,battery_pers,station_list,wifi_access_sta_num,realtime_rx_throughput,realtime_tx_throughput,monthly_rx_bytes,monthly_tx_bytes,loginfo,modem_main_state,rmcc,rmnc,cell_id,wan_ipaddr';
-  var d=await goformGet(cmds);$('raw').textContent=JSON.stringify(d,null,1).slice(0,3000);
+  var d=await goformGet(cmds);$('raw').textContent=d.raw?'Données non lisibles via API (page HTML reçue).':JSON.stringify(d,null,1).slice(0,3000);
   $('kSignal').textContent=(d.signalbar!==undefined?d.signalbar+'/5':'—');
   var b=d.battery_vol_percent||d.battery_pers;$('kBatt').textContent=b?b+' %':'—';
   $('kNet').textContent=d.network_type||d.ppp_status||'—';
@@ -168,7 +180,7 @@ async function speedTest(){$('sres').textContent='Test en cours…';
 function renderHist(){var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');
  $('shist').innerHTML=h.map(function(x){return '<tr><td>'+x.d+'</td><td>'+x.down+'</td><td>'+x.up+'</td><td>'+x.ping+' ms</td></tr>'}).join('')||'<tr><td colspan="4">Aucun test</td></tr>'}
 async function loadSms(){$('smsList').textContent='Lecture…';
- try{var d=await goformGet('sms_data_total');var r=await req('/goform/goform_get_cmd_process?isTest=false&cmd=sms_data_total&page=0&data_per_page=20&mem_store=1&tags=10&order_by=order+by+id+desc');
+ try{var d=await goformGet('sms_data_total');var r=await req(apiPaths().get+'?isTest=false&cmd=sms_data_total&page=0&data_per_page=20&mem_store=1&tags=10&order_by=order+by+id+desc');
   var j=await r.json();var msgs=j.messages||[];
   $('smsList').innerHTML=msgs.length?msgs.map(function(m){return '<div class="dev"><div><b>'+(m.number||'')+'</b><div class="small">'+(m.date||'')+'</div><div>'+(m.content||'')+'</div></div></div>'}).join(''):'<p class="small">Aucun SMS lisible via l\'API (total: '+(d.sms_data_total||'?')+').</p>';
  }catch(e){$('smsList').textContent=e.message}}
