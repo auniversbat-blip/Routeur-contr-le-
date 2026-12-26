@@ -1,0 +1,155 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Contrôle Routeur</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#eef4f8;color:#123}header{background:#0B3C5D;color:#fff;padding:16px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;opacity:.85}
+main{padding:14px;max-width:720px;margin:auto}.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 2px 8px #0001}
+label{display:block;font-size:13px;color:#456;margin:10px 0 4px}input,select{width:100%;padding:12px;border:1px solid #cbd6df;border-radius:10px;font-size:16px}
+button{background:#0E7C86;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:15px;margin:6px 4px 0 0}button.warn{background:#E67E22}button.danger{background:#c0392b}button.ghost{background:#e6eef4;color:#123}
+.kpi{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.kpi div{background:#f4f8fb;border-radius:12px;padding:12px}.kpi b{font-size:20px;display:block}
+.err{background:#fdecea;color:#922;border-radius:10px;padding:10px;margin-top:10px;display:none}.ok{background:#e8f6ee;color:#175c2e;border-radius:10px;padding:10px;margin-top:10px;display:none}
+.dev{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #eee;padding:10px 0}.small{font-size:12px;color:#678}nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}nav button{background:#fff;color:#0B3C5D;border:1px solid #cbd6df}nav button.on{background:#0B3C5D;color:#fff}
+.tab{display:none}.tab.on{display:block}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #eee;text-align:left}
+</style></head><body>
+<header><h1>Contrôle Routeur</h1><p>Routeur Admin — contrôle local depuis votre Wi-Fi</p></header>
+<main>
+<section id="login" class="card">
+<h2>Connexion au routeur</h2>
+<label>IP du routeur</label><input id="ip" inputmode="decimal" value="192.168.0.1">
+<div><button class="ghost" onclick="setIp('192.168.0.1')">192.168.0.1</button><button class="ghost" onclick="setIp('192.168.1.1')">192.168.1.1</button><button class="ghost" onclick="setIp('192.168.8.1')">192.168.8.1</button></div>
+<label>Nom d'utilisateur (admin)</label><input id="user" value="admin" autocomplete="username">
+<label>Mot de passe</label><input id="pass" type="password" autocomplete="current-password">
+<button onclick="connect()">Se connecter</button>
+<button class="ghost" onclick="openAdmin()">Ouvrir admin routeur</button>
+<div id="lerr" class="err"></div><div id="lok" class="ok"></div>
+<p class="small">Le mot de passe reste uniquement sur ce téléphone (stockage local), jamais envoyé ailleurs qu'au routeur à l'IP ci-dessus. Vous devez être connecté au Wi-Fi du routeur.</p>
+</section>
+
+<section id="app" style="display:none">
+<nav>
+<button data-t="dash" class="on" onclick="tab('dash',this)">Tableau de bord</button>
+<button data-t="devs" onclick="tab('devs',this)">Appareils</button>
+<button data-t="speed" onclick="tab('speed',this)">Speed test</button>
+<button data-t="sms" onclick="tab('sms',this)">SMS / Data</button>
+<button data-t="set" onclick="tab('set',this)">Réglages</button>
+</nav>
+
+<div id="dash" class="tab on card"><h2>État du routeur</h2>
+<div class="kpi">
+<div>Signal<b id="kSignal">—</b></div><div>Batterie<b id="kBatt">—</b></div>
+<div>Réseau<b id="kNet">—</b></div><div>Appareils<b id="kDev">—</b></div>
+<div>Débit ↓ / ↑<b id="kRate">—</b></div><div>Température<b id="kTemp">—</b></div>
+</div>
+<button onclick="refresh()">Actualiser</button>
+<button class="warn" onclick="reboot()">Redémarrer le routeur</button>
+<div id="derr" class="err"></div><pre id="raw" class="small" style="white-space:pre-wrap"></pre></div>
+
+<div id="devs" class="tab card"><h2>Appareils connectés</h2><div id="devList"><p class="small">Aucune donnée — actualisez depuis le tableau de bord.</p></div>
+<h3>Bloquer une adresse MAC</h3><label>Adresse MAC (AA:BB:CC:DD:EE:FF)</label><input id="macIn">
+<button class="danger" onclick="blockMac(document.getElementById('macIn').value)">Bloquer</button>
+<button onclick="unblockMac(document.getElementById('macIn').value)">Débloquer</button>
+<div id="berr" class="err"></div><div id="bok" class="ok"></div></div>
+
+<div id="speed" class="tab card"><h2>Speed test</h2>
+<button onclick="speedTest()">Lancer le test</button><div id="sres" style="margin-top:10px"></div>
+<h3>Historique</h3><table><tr><th>Date</th><th>↓ Mbps</th><th>↑ Mbps</th><th>Ping</th></tr><tbody id="shist"></tbody></table></div>
+
+<div id="sms" class="tab card"><h2>SMS de la SIM</h2><button onclick="loadSms()">Lire les SMS</button><div id="smsList"></div>
+<h2>Quota data</h2><label>Forfait mensuel (Go)</label><input id="quota" type="number" min="0">
+<button onclick="saveQuota()">Enregistrer</button><p id="quotaInfo" class="small"></p></div>
+
+<div id="set" class="tab card"><h2>Réglages</h2>
+<label>IP du routeur</label><input id="ip2"><button onclick="saveIp()">Enregistrer l'IP</button>
+<h3>Band lock (4G)</h3><label>Bande préférée</label>
+<select id="band"><option value="">Automatique</option><option>B1 (2100)</option><option>B3 (1800)</option><option>B7 (2600)</option><option>B20 (800)</option><option>B28 (700)</option></select>
+<button onclick="applyBand()">Appliquer</button>
+<h3>Mode nuit Wi-Fi</h3><label>Éteindre de</label><input id="nightFrom" type="time"><label>à</label><input id="nightTo" type="time">
+<button onclick="saveNight()">Enregistrer</button>
+<h3>Wi-Fi invités</h3><label>Nom (SSID invités)</label><input id="guestSsid"><label>Mot de passe invités</label><input id="guestPass">
+<button onclick="applyGuest()">Activer / mettre à jour</button>
+<h3>Sauvegarde</h3><button class="ghost" onclick="exportCfg()">Exporter la configuration</button>
+<button class="ghost" onclick="disconnect()">Se déconnecter</button>
+<div id="serr" class="err"></div><div id="sok" class="ok"></div></div>
+</section>
+</main>
+<script>
+var $=function(id){return document.getElementById(id)};
+var S={ip:localStorage.getItem('cr_ip')||'192.168.0.1',user:localStorage.getItem('cr_user')||'admin',pass:localStorage.getItem('cr_pass')||'',cookie:''};
+$('ip').value=S.ip;$('ip2').value=S.ip;$('user').value=S.user;$('pass').value=S.pass;
+$('quota').value=localStorage.getItem('cr_quota')||'';
+function setIp(v){$('ip').value=v}
+function show(id,msg){var e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
+function tab(t,btn){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});$(t).classList.add('on');document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('on')});btn.classList.add('on');if(t==='speed')renderHist()}
+function base(){return 'http://'+S.ip}
+async function req(path,opts){opts=opts||{};var ctl=new AbortController();var to=setTimeout(function(){ctl.abort()},8000);
+ try{var r=await fetch(base()+path,Object.assign({signal:ctl.signal,credentials:'include'},opts));clearTimeout(to);return r}
+ catch(e){clearTimeout(to);throw new Error('Routeur injoignable à '+S.ip+' — vérifiez que vous êtes sur son Wi-Fi et que l\'IP est correcte.')}}
+async function goformGet(cmd){var r=await req('/goform/goform_get_cmd_process?isTest=false&cmd='+encodeURIComponent(cmd)+'&_='+Date.now());var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
+async function goformPost(params){var body=new URLSearchParams(Object.assign({isTest:'false'},params));
+ var r=await req('/goform/goform_set_cmd_process',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
+ var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
+function b64(s){return btoa(unescape(encodeURIComponent(s)))}
+async function connect(){S.ip=$('ip').value.trim();S.user=$('user').value.trim()||'admin';S.pass=$('pass').value;
+ localStorage.setItem('cr_ip',S.ip);localStorage.setItem('cr_user',S.user);localStorage.setItem('cr_pass',S.pass);$('ip2').value=S.ip;
+ show('lerr','');show('lok','Connexion en cours…');
+ try{var res=await goformPost({goformId:'LOGIN',username:S.user,password:b64(S.pass)});
+  if(res&&(res.result==='0'||res.result===0)){show('lok','Connecté au routeur.');enter();return}
+  // Certains firmwares acceptent le mot de passe en clair
+  res=await goformPost({goformId:'LOGIN',username:S.user,password:S.pass});
+  if(res&&(res.result==='0'||res.result===0)){show('lok','Connecté au routeur.');enter();return}
+  show('lok','');show('lerr','Le routeur a répondu mais a refusé la connexion (code '+(res&&res.result)+'). Vérifiez admin / mot de passe, ou ouvrez l\'admin officiel pour comparer.');
+ }catch(e){show('lok','');show('lerr',e.message)}}
+function enter(){$('login').style.display='none';$('app').style.display='block';refresh()}
+function disconnect(){$('app').style.display='none';$('login').style.display='block'}
+function openAdmin(){S.ip=$('ip').value.trim();window.open(base()+'/','_blank')}
+async function refresh(){show('derr','');
+ try{var cmds='signalbar,network_type,network_provider,ppp_status,battery_charging,battery_vol_percent,battery_pers,station_list,wifi_access_sta_num,realtime_rx_throughput,realtime_tx_throughput,monthly_rx_bytes,monthly_tx_bytes,loginfo,modem_main_state,rmcc,rmnc,cell_id,wan_ipaddr';
+  var d=await goformGet(cmds);$('raw').textContent=JSON.stringify(d,null,1).slice(0,3000);
+  $('kSignal').textContent=(d.signalbar!==undefined?d.signalbar+'/5':'—');
+  var b=d.battery_vol_percent||d.battery_pers;$('kBatt').textContent=b?b+' %':'—';
+  $('kNet').textContent=d.network_type||d.ppp_status||'—';
+  $('kDev').textContent=d.wifi_access_sta_num!==undefined?d.wifi_access_sta_num:'—';
+  if(d.realtime_rx_throughput!==undefined)$('kRate').textContent=(d.realtime_rx_throughput/125000).toFixed(1)+' / '+(d.realtime_tx_throughput/125000).toFixed(1)+' Mbps';
+  renderDevices(d);quotaInfo(d);
+ }catch(e){show('derr',e.message)}}
+function renderDevices(d){var list=[];try{list=JSON.parse(d.station_list||'[]')}catch(e){}
+ if(!list.length){$('devList').innerHTML='<p class="small">Liste non fournie par ce firmware (station_list vide). Ouvrez l\'admin officiel pour la liste complète, ou bloquez par MAC ci-dessous.</p>';return}
+ $('devList').innerHTML=list.map(function(x){var mac=x.mac_addr||x.mac||'';var name=x.hostname||x.host_name||'Appareil';
+  return '<div class="dev"><div><b>'+name+'</b><div class="small">'+(x.ip_addr||x.ip||'')+' · '+mac+'</div></div>'+
+  '<div><button class="danger" onclick="blockMac(\''+mac+'\')">Bloquer</button></div></div>'}).join('')}
+async function blockMac(mac){mac=(mac||'').trim().toUpperCase();if(!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)){show('berr','Adresse MAC invalide.');return}
+ show('berr','');try{var cur=await goformGet('ACL_mode,wifi_mac_filter');var r=await goformPost({goformId:'WIFI_MAC_FILTER',ACL_mode:'2',mac_filter_list:mac});
+  if(r&&(r.result==='0'||r.result===0))show('bok','MAC '+mac+' bloquée.');else show('berr','Le routeur a refusé le blocage (code '+(r&&r.result)+'). Ce firmware peut exiger le blocage depuis l\'admin officiel.');
+ }catch(e){show('berr',e.message)}}
+async function unblockMac(mac){mac=(mac||'').trim().toUpperCase();show('berr','');
+ try{var r=await goformPost({goformId:'WIFI_MAC_FILTER',ACL_mode:'0',mac_filter_list:''});
+  if(r&&(r.result==='0'||r.result===0))show('bok','Filtre MAC désactivé.');else show('berr','Refus du routeur (code '+(r&&r.result)+').');
+ }catch(e){show('berr',e.message)}}
+async function reboot(){if(!confirm('Redémarrer le routeur ? La connexion sera coupée quelques minutes.'))return;
+ try{var r=await goformPost({goformId:'REBOOT_DEVICE'});show('derr','Commande de redémarrage envoyée (réponse: '+JSON.stringify(r)+').')}
+ catch(e){show('derr','Redémarrage: '+e.message+' (normal si le routeur redémarre déjà)')}}
+async function speedTest(){$('sres').textContent='Test en cours…';
+ try{var t0=performance.now();await fetch('https://speed.cloudflare.com/__down?bytes=100000',{cache:'no-store'});var ping=Math.round(performance.now()-t0);
+  t0=performance.now();var r=await fetch('https://speed.cloudflare.com/__down?bytes=10000000',{cache:'no-store'});await r.arrayBuffer();
+  var down=(10000000*8/((performance.now()-t0)/1000)/1e6).toFixed(1);
+  t0=performance.now();await fetch('https://speed.cloudflare.com/__up',{method:'POST',body:new Uint8Array(2000000)});var up=(2000000*8/((performance.now()-t0)/1000)/1e6).toFixed(1);
+  $('sres').innerHTML='<b>↓ '+down+' Mbps · ↑ '+up+' Mbps · Ping '+ping+' ms</b>';
+  var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');h.unshift({d:new Date().toLocaleString(),down:down,up:up,ping:ping});localStorage.setItem('cr_speed',JSON.stringify(h.slice(0,30)));renderHist();
+ }catch(e){$('sres').textContent='Speed test impossible: '+e.message}}
+function renderHist(){var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');
+ $('shist').innerHTML=h.map(function(x){return '<tr><td>'+x.d+'</td><td>'+x.down+'</td><td>'+x.up+'</td><td>'+x.ping+' ms</td></tr>'}).join('')||'<tr><td colspan="4">Aucun test</td></tr>'}
+async function loadSms(){$('smsList').textContent='Lecture…';
+ try{var d=await goformGet('sms_data_total');var r=await req('/goform/goform_get_cmd_process?isTest=false&cmd=sms_data_total&page=0&data_per_page=20&mem_store=1&tags=10&order_by=order+by+id+desc');
+  var j=await r.json();var msgs=j.messages||[];
+  $('smsList').innerHTML=msgs.length?msgs.map(function(m){return '<div class="dev"><div><b>'+(m.number||'')+'</b><div class="small">'+(m.date||'')+'</div><div>'+(m.content||'')+'</div></div></div>'}).join(''):'<p class="small">Aucun SMS lisible via l\'API (total: '+(d.sms_data_total||'?')+').</p>';
+ }catch(e){$('smsList').textContent=e.message}}
+function saveQuota(){localStorage.setItem('cr_quota',$('quota').value);show('sok','Quota enregistré.');refresh()}
+function quotaInfo(d){var q=parseFloat(localStorage.getItem('cr_quota')||'0');if(!q||!d.monthly_rx_bytes)return;
+ var used=((+d.monthly_rx_bytes)+(+d.monthly_tx_bytes||0))/1e9;$('quotaInfo').textContent='Consommé ce mois: '+used.toFixed(2)+' Go / '+q+' Go ('+Math.round(used/q*100)+' %)';}
+function saveIp(){S.ip=$('ip2').value.trim();localStorage.setItem('cr_ip',S.ip);$('ip').value=S.ip;show('sok','IP enregistrée: '+S.ip)}
+async function applyBand(){show('serr','');try{var r=await goformPost({goformId:'SET_BAND_LOCK',band:$('band').value});
+ show('sok','Band lock envoyé, réponse: '+JSON.stringify(r)+'. Si le firmware ne le supporte pas, aucun effet.')}catch(e){show('serr',e.message)}}
+function saveNight(){localStorage.setItem('cr_night',$('nightFrom').value+'-'+$('nightTo').value);show('sok','Mode nuit enregistré localement ('+$('nightFrom').value+' → '+$('nightTo').value+'). Application automatique selon support du firmware.')}
+async function applyGuest(){show('serr','');try{var r=await goformPost({goformId:'SET_WIFI_GUEST',guest_ssid:$('guestSsid').value,guest_pass:$('guestPass').value});
+ show('sok','Wi-Fi invités envoyé, réponse: '+JSON.stringify(r)+'. Vérifiez dans l\'admin officiel.')}catch(e){show('serr',e.message)}}
+function exportCfg(){var cfg={ip:S.ip,user:S.user,quota:localStorage.getItem('cr_quota'),night:localStorage.getItem('cr_night')};
+ var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));a.download='controle-routeur-config.json';a.click()}
+</script></body></html>

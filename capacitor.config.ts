@@ -1,0 +1,9 @@
+import type { CapacitorConfig } from '@capacitor/cli';
+const config: CapacitorConfig = {
+  appId: 'ma.ayoub.controleur',
+  appName: 'Contrôle Routeur',
+  webDir: 'www',
+  server: { androidScheme: 'http', cleartext: true },
+  android: { allowMixedContent: true }
+};
+export default config;
