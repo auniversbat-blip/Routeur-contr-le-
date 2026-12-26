@@ -37,10 +37,11 @@ button{background:#0E7C86;color:#fff;border:0;border-radius:10px;padding:12px 16
 <div>Signal<b id="kSignal">—</b></div><div>Batterie<b id="kBatt">—</b></div>
 <div>Réseau<b id="kNet">—</b></div><div>Appareils<b id="kDev">—</b></div>
 <div>Débit ↓ / ↑<b id="kRate">—</b></div><div>Température<b id="kTemp">—</b></div>
-</div>
+<div>Data ce mois<b id="kData">—</b></div><div>Opérateur<b id="kProv">—</b></div>
+</div><p id="kDetail" class="small"></p>
 <button onclick="refresh()">Actualiser</button>
 <button class="warn" onclick="reboot()">Redémarrer le routeur</button>
-<div id="derr" class="err"></div><pre id="raw" class="small" style="white-space:pre-wrap"></pre></div>
+<div id="derr" class="err"></div><button class="ghost" onclick="var r=document.getElementById('raw');r.style.display=r.style.display==='block'?'none':'block'">Détails techniques</button><pre id="raw" class="small" style="white-space:pre-wrap;display:none"></pre></div>
 
 <div id="devs" class="tab card"><h2>Appareils connectés</h2><div id="devList"><p class="small">Aucune donnée — actualisez depuis le tableau de bord.</p></div>
 <h3>Bloquer une adresse MAC</h3><label>Adresse MAC (AA:BB:CC:DD:EE:FF)</label><input id="macIn">
@@ -144,20 +145,56 @@ function enter(){$('login').style.display='none';$('app').style.display='block';
 function disconnect(){$('app').style.display='none';$('login').style.display='block'}
 function openAdmin(){S.ip=$('ip').value.trim();window.open(base()+'/','_blank')}
 async function refresh(){show('derr','');
- try{var cmds='signalbar,network_type,network_provider,ppp_status,battery_charging,battery_vol_percent,battery_pers,station_list,wifi_access_sta_num,realtime_rx_throughput,realtime_tx_throughput,monthly_rx_bytes,monthly_tx_bytes,loginfo,modem_main_state,rmcc,rmnc,cell_id,wan_ipaddr';
-  var d=await goformGet(cmds);$('raw').textContent=d.raw?'Données non lisibles via API (page HTML reçue).':JSON.stringify(d,null,1).slice(0,3000);
-  $('kSignal').textContent=(d.signalbar!==undefined?d.signalbar+'/5':'—');
-  var b=d.battery_vol_percent||d.battery_pers;$('kBatt').textContent=b?b+' %':'—';
-  $('kNet').textContent=d.network_type||d.ppp_status||'—';
-  $('kDev').textContent=d.wifi_access_sta_num!==undefined?d.wifi_access_sta_num:'—';
-  if(d.realtime_rx_throughput!==undefined)$('kRate').textContent=(d.realtime_rx_throughput/125000).toFixed(1)+' / '+(d.realtime_tx_throughput/125000).toFixed(1)+' Mbps';
-  renderDevices(d);quotaInfo(d);
+ try{
+  var batches=[
+   'signalbar,network_type,network_provider,ppp_status,monthly_rx_bytes,monthly_tx_bytes,loginfo,modem_main_state,rmcc,rmnc,cell_id,wan_ipaddr,wan_ip_address,ipv4_wan_ipaddr,sim_imsi,imei,msisdn,software_version,hardware_version,web_version,device_name,model_name',
+   'battery_charging,battery_vol_percent,battery_pers,battery_value,battery_percent,battery_level,battery_capacity,power_percent,charge_status,charging_status,usb_charging,battery_status,bat_vol_percent,bat_percent',
+   'station_list,wifi_station_list,sta_list,wifi_sta_list,connected_devices,lan_station_list,dhcp_list,client_list,wifi_client_list,host_list,device_list,station_info,wifi_access_sta_num,sta_num,connected_num,client_num,wifi_sta_num,access_sta_num,lan_client_num',
+   'realtime_rx_throughput,realtime_tx_throughput,realtime_rx_bytes,realtime_tx_bytes,rx_throughput,tx_throughput,downlink_throughput,uplink_throughput,wan_rx_rate,wan_tx_rate,current_rx_bytes,current_tx_bytes,monthly_time,realtime_time,connection_time,uptime,sys_uptime',
+   'temperature,modem_temperature,device_temperature,chip_temperature,board_temperature,cpu_temperature,thermal,temp_value,rsrp,rsrq,sinr,rssi,signal_strength,lte_rsrp,lte_rsrq,lte_sinr,band,cell_band,current_band,lte_band,network_band,wan_csq,csq'
+  ];
+  var d={};
+  for(var i=0;i<batches.length;i++){try{var part=await goformGet(batches[i]);if(part&&!part.raw)Object.assign(d,part)}catch(e){}}
+  $('raw').textContent=JSON.stringify(d,null,1).slice(0,6000);
+  function first(){for(var j=0;j<arguments.length;j++){var v=d[arguments[j]];if(v!==undefined&&v!==null&&String(v).trim()!=='')return v}return ''}
+  $('kSignal').textContent=d.signalbar?(d.signalbar+'/5'):'—';
+  var b=first('battery_vol_percent','battery_pers','battery_value','battery_percent','battery_level','battery_capacity','power_percent','bat_vol_percent','bat_percent');
+  var ch=first('battery_charging','charge_status','charging_status','usb_charging','battery_status');
+  $('kBatt').textContent=b?(b+' %'+(ch&&ch!=='0'?' ⚡':'')):(ch?String(ch):'Non fourni');
+  $('kNet').textContent=(d.network_type||d.ppp_status||'—');
+  $('kProv').textContent=d.network_provider||'—';
+  var rx=+d.monthly_rx_bytes||0,tx=+d.monthly_tx_bytes||0;
+  $('kData').textContent=(rx||tx)?(((rx+tx)/1e9).toFixed(2)+' Go'):'—';
+  var devNum=first('wifi_access_sta_num','sta_num','connected_num','client_num','wifi_sta_num','access_sta_num','lan_client_num');
+  var list=parseStations(d);
+  $('kDev').textContent=devNum!==''?devNum:(list.length?String(list.length):'Non fourni');
+  var rr=first('realtime_rx_throughput','rx_throughput','downlink_throughput','wan_rx_rate');
+  var rt=first('realtime_tx_throughput','tx_throughput','uplink_throughput','wan_tx_rate');
+  $('kRate').textContent=(rr!==''||rt!=='')?((+rr/125000).toFixed(2)+' / '+(+rt/125000).toFixed(2)+' Mbps'):'Non fourni';
+  var temp=first('temperature','modem_temperature','device_temperature','chip_temperature','board_temperature','cpu_temperature','temp_value');
+  $('kTemp').textContent=temp?(temp+' °C'):'Non fourni';
+  var det=[];
+  if(rx||tx)det.push('↓ '+(rx/1e9).toFixed(2)+' Go · ↑ '+(tx/1e9).toFixed(2)+' Go ce mois');
+  var wan=first('wan_ipaddr','wan_ip_address','ipv4_wan_ipaddr');if(wan)det.push('IP WAN '+wan);
+  if(d.cell_id)det.push('Cellule '+d.cell_id);
+  var rsrp=first('rsrp','lte_rsrp');if(rsrp)det.push('RSRP '+rsrp+' dBm');
+  var sinr=first('sinr','lte_sinr');if(sinr)det.push('SINR '+sinr+' dB');
+  var band=first('band','cell_band','current_band','lte_band','network_band');if(band)det.push('Bande '+band);
+  $('kDetail').textContent=det.join(' · ');
+  renderDevices(d,list);quotaInfo(d);
  }catch(e){show('derr',e.message)}}
-function renderDevices(d){var list=[];try{list=JSON.parse(d.station_list||'[]')}catch(e){}
- if(!list.length){$('devList').innerHTML='<p class="small">Liste non fournie par ce firmware (station_list vide). Ouvrez l\'admin officiel pour la liste complète, ou bloquez par MAC ci-dessous.</p>';return}
- $('devList').innerHTML=list.map(function(x){var mac=x.mac_addr||x.mac||'';var name=x.hostname||x.host_name||'Appareil';
-  return '<div class="dev"><div><b>'+name+'</b><div class="small">'+(x.ip_addr||x.ip||'')+' · '+mac+'</div></div>'+
-  '<div><button class="danger" onclick="blockMac(\''+mac+'\')">Bloquer</button></div></div>'}).join('')}
+function parseStations(d){
+ var keys=['station_list','wifi_station_list','sta_list','wifi_sta_list','connected_devices','lan_station_list','dhcp_list','client_list','wifi_client_list','host_list','device_list','station_info'];
+ for(var i=0;i<keys.length;i++){var v=d[keys[i]];if(!v)continue;
+  if(Array.isArray(v)&&v.length)return v;
+  if(typeof v==='string'&&v.trim()){try{var j=JSON.parse(v);if(Array.isArray(j)&&j.length)return j;if(j&&typeof j==='object')return Object.values(j)}catch(e){
+   var parts=v.split(/[;\n]/).filter(Boolean);if(parts.length&&/[0-9A-Fa-f]{2}[:-]/.test(v))return parts.map(function(x){var m=x.match(/([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/);var ip=x.match(/\d+\.\d+\.\d+\.\d+/);return{hostname:x.split(',')[0],mac_addr:m?m[0]:'',ip_addr:ip?ip[0]:''}})}}}
+ return []}
+function renderDevices(d,list){list=list||parseStations(d);
+ if(!list.length){$('devList').innerHTML='<p class="small">Liste des appareils non fournie par ce firmware via l\'API. Ouvrez l\'admin officiel pour la liste complète, ou bloquez par MAC ci-dessous.</p>';return}
+ $('devList').innerHTML=list.map(function(x){if(typeof x==='string')x={hostname:x};var mac=x.mac_addr||x.mac||x.MAC||x.macAddress||'';var name=x.hostname||x.host_name||x.name||x.device_name||'Appareil';
+  return '<div class="dev"><div><b>'+name+'</b><div class="small">'+(x.ip_addr||x.ip||x.IP||'')+' · '+mac+'</div></div>'+
+  (mac?'<div><button class="danger" onclick="blockMac(\''+mac+'\')">Bloquer</button></div>':'')+'</div>'}).join('')}
 async function blockMac(mac){mac=(mac||'').trim().toUpperCase();if(!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)){show('berr','Adresse MAC invalide.');return}
  show('berr','');try{var cur=await goformGet('ACL_mode,wifi_mac_filter');var r=await goformPost({goformId:'WIFI_MAC_FILTER',ACL_mode:'2',mac_filter_list:mac});
   if(r&&(r.result==='0'||r.result===0))show('bok','MAC '+mac+' bloquée.');else show('berr','Le routeur a refusé le blocage (code '+(r&&r.result)+'). Ce firmware peut exiger le blocage depuis l\'admin officiel.');
