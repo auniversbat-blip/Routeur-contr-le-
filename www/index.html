@@ -43,7 +43,7 @@ button{background:#0E7C86;color:#fff;border:0;border-radius:10px;padding:12px 16
 <button class="warn" onclick="reboot()">Redémarrer le routeur</button>
 <div id="derr" class="err"></div><button class="ghost" onclick="var r=document.getElementById('raw');r.style.display=r.style.display==='block'?'none':'block'">Détails techniques</button><pre id="raw" class="small" style="white-space:pre-wrap;display:none"></pre></div>
 
-<div id="devs" class="tab card"><h2>Appareils connectés</h2><div id="devList"><p class="small">Aucune donnée — actualisez depuis le tableau de bord.</p></div>
+<div id="devs" class="tab card"><h2>Appareils connectés</h2><button onclick="loadDevices()">Actualiser les appareils</button><div id="devList" style="margin-top:10px"><p class="small">Aucune donnée — actualisez depuis le tableau de bord.</p></div>
 <h3>Bloquer une adresse MAC</h3><label>Adresse MAC (AA:BB:CC:DD:EE:FF)</label><input id="macIn">
 <button class="danger" onclick="blockMac(document.getElementById('macIn').value)">Bloquer</button>
 <button onclick="unblockMac(document.getElementById('macIn').value)">Débloquer</button>
@@ -78,7 +78,7 @@ $('ip').value=S.ip;$('ip2').value=S.ip;$('user').value=S.user;$('pass').value=S.
 $('quota').value=localStorage.getItem('cr_quota')||'';
 function setIp(v){$('ip').value=v}
 function show(id,msg){var e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
-function tab(t,btn){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});$(t).classList.add('on');document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('on')});btn.classList.add('on');if(t==='speed')renderHist()}
+function tab(t,btn){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});$(t).classList.add('on');document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('on')});btn.classList.add('on');if(t==='speed')renderHist();if(t==='devs')loadDevices()}
 function base(){return 'http://'+S.ip}
 function nativeHttp(){try{return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp}catch(e){return null}}
 async function req(path,opts){opts=opts||{};var url=base()+path;
@@ -114,7 +114,7 @@ async function connect(){S.ip=$('ip').value.trim();S.user=$('user').value.trim()
  localStorage.setItem('cr_ip',S.ip);localStorage.setItem('cr_user',S.user);localStorage.setItem('cr_pass',S.pass);$('ip2').value=S.ip;
  show('lerr','');show('lok','Connexion en cours…');
  var notes=[];
- // 1) Tozed/ZLT: GET /reqproc/proc_get?cmd=get_random_login
+ // 1) API proc: GET /reqproc/proc_get?cmd=get_random_login
  var rnd=await tryJson('/reqproc/proc_get?isTest=false&cmd=get_random_login&_='+Date.now());
  if(rnd&&rnd.random_login!==undefined){
   S.api={get:'/reqproc/proc_get',post:'/reqproc/proc_post'};
@@ -181,8 +181,29 @@ async function refresh(){show('derr','');
   var sinr=first('sinr','lte_sinr');if(sinr)det.push('SINR '+sinr+' dB');
   var band=first('band','cell_band','current_band','lte_band','network_band');if(band)det.push('Bande '+band);
   $('kDetail').textContent=det.join(' · ');
-  renderDevices(d,list);quotaInfo(d);
+  renderDevices(d,list);quotaInfo(d);loadDevices(true);
  }catch(e){show('derr',e.message)}}
+
+async function loadDevices(silent){if(!silent)$('devList').innerHTML='<p class="small">Lecture des appareils…</p>';
+ try{
+  // IMPORTANT: station_list must be requested ALONE (multi_data batch returns empty on this firmware)
+  var wifi=await goformGet('station_list');
+  var lan={};try{lan=await goformGet('lan_station_list')}catch(e){}
+  var names={};try{names=await goformGet('hostNameList')}catch(e){}
+  var self={};try{self=await goformGet('client_mac_address,user_ip_addr')}catch(e){}
+  var nameMap={};var nl=(names&&(names.hostNameList||names.devices))||[];
+  if(typeof nl==='string'){try{nl=JSON.parse(nl)}catch(e){nl=[]}}
+  (Array.isArray(nl)?nl:[]).forEach(function(x){if(x.mac)nameMap[String(x.mac).toUpperCase()]=x.hostname||''});
+  var seen={},list=[];
+  function add(arr,type){(Array.isArray(arr)?arr:[]).forEach(function(x){var mac=String(x.mac_addr||x.mac||'').toUpperCase();if(mac&&seen[mac])return;if(mac)seen[mac]=1;
+   list.push({hostname:nameMap[mac]||x.hostname||x.host_name||'Appareil',mac_addr:mac,ip_addr:x.ip_addr||x.ip||'',type:type,ssid_index:x.ssid_index||''})})}
+  add(wifi&&wifi.station_list,'Wi-Fi');add(lan&&(lan.lan_station_list||lan.station_list),'Câble');
+  var selfMac=String((self&&self.client_mac_address)||'').toUpperCase();
+  list.forEach(function(x){if(selfMac&&x.mac_addr===selfMac)x.hostname+=' (ce téléphone)'});
+  if(list.length){$('kDev').textContent=String(list.length);renderDevices({},list)}
+  else if(!silent){$('devList').innerHTML='<p class="small">Aucun appareil renvoyé (station_list vide). Réponse: '+JSON.stringify(wifi).slice(0,300)+'</p>'}
+  return list;
+ }catch(e){if(!silent)$('devList').innerHTML='<p class="small">Erreur appareils: '+e.message+'</p>';return[]}}
 function parseStations(d){
  var keys=['station_list','wifi_station_list','sta_list','wifi_sta_list','connected_devices','lan_station_list','dhcp_list','client_list','wifi_client_list','host_list','device_list','station_info'];
  for(var i=0;i<keys.length;i++){var v=d[keys[i]];if(!v)continue;
@@ -193,7 +214,7 @@ function parseStations(d){
 function renderDevices(d,list){list=list||parseStations(d);
  if(!list.length){$('devList').innerHTML='<p class="small">Liste des appareils non fournie par ce firmware via l\'API. Ouvrez l\'admin officiel pour la liste complète, ou bloquez par MAC ci-dessous.</p>';return}
  $('devList').innerHTML=list.map(function(x){if(typeof x==='string')x={hostname:x};var mac=x.mac_addr||x.mac||x.MAC||x.macAddress||'';var name=x.hostname||x.host_name||x.name||x.device_name||'Appareil';
-  return '<div class="dev"><div><b>'+name+'</b><div class="small">'+(x.ip_addr||x.ip||x.IP||'')+' · '+mac+'</div></div>'+
+  return '<div class="dev"><div><b>'+name+'</b><div class="small">'+(x.type||'')+' · '+(x.ip_addr||x.ip||x.IP||'')+' · '+mac+'</div></div>'+
   (mac?'<div><button class="danger" onclick="blockMac(\''+mac+'\')">Bloquer</button></div>':'')+'</div>'}).join('')}
 async function blockMac(mac){mac=(mac||'').trim().toUpperCase();if(!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)){show('berr','Adresse MAC invalide.');return}
  show('berr','');try{var cur=await goformGet('ACL_mode,wifi_mac_filter');var r=await goformPost({goformId:'WIFI_MAC_FILTER',ACL_mode:'2',mac_filter_list:mac});
@@ -206,13 +227,26 @@ async function unblockMac(mac){mac=(mac||'').trim().toUpperCase();show('berr',''
 async function reboot(){if(!confirm('Redémarrer le routeur ? La connexion sera coupée quelques minutes.'))return;
  try{var r=await goformPost({goformId:'REBOOT_DEVICE'});show('derr','Commande de redémarrage envoyée (réponse: '+JSON.stringify(r)+').')}
  catch(e){show('derr','Redémarrage: '+e.message+' (normal si le routeur redémarre déjà)')}}
-async function speedTest(){$('sres').textContent='Test en cours…';
- try{var t0=performance.now();await fetch('https://speed.cloudflare.com/__down?bytes=100000',{cache:'no-store'});var ping=Math.round(performance.now()-t0);
-  t0=performance.now();var r=await fetch('https://speed.cloudflare.com/__down?bytes=10000000',{cache:'no-store'});await r.arrayBuffer();
-  var down=(10000000*8/((performance.now()-t0)/1000)/1e6).toFixed(1);
-  t0=performance.now();await fetch('https://speed.cloudflare.com/__up',{method:'POST',body:new Uint8Array(2000000)});var up=(2000000*8/((performance.now()-t0)/1000)/1e6).toFixed(1);
-  $('sres').innerHTML='<b>↓ '+down+' Mbps · ↑ '+up+' Mbps · Ping '+ping+' ms</b>';
-  var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');h.unshift({d:new Date().toLocaleString(),down:down,up:up,ping:ping});localStorage.setItem('cr_speed',JSON.stringify(h.slice(0,30)));renderHist();
+async function nativeReq(url,method,data,timeout){var nh=nativeHttp();if(!nh)throw new Error('HTTP natif absent');
+ var t0=performance.now();var r=await nh.request({url:url,method:method||'GET',headers:{'Cache-Control':'no-store'},data:data,connectTimeout:timeout||30000,readTimeout:timeout||30000,responseType:'text'});
+ var ms=performance.now()-t0;var len=0;if(typeof r.data==='string')len=r.data.length;else if(r.data)len=JSON.stringify(r.data).length;
+ if(r.status>=400)throw new Error('HTTP '+r.status);return{ms:ms,bytes:len,status:r.status}}
+async function speedTest(){$('sres').textContent='Ping…';
+ var errs=[];
+ try{
+  var ping=null;
+  for(var i=0;i<3;i++){try{var p=await nativeReq('https://speed.cloudflare.com/__down?bytes=0','GET',undefined,10000);if(ping===null||p.ms<ping)ping=Math.round(p.ms)}catch(e){errs.push('ping: '+e.message)}}
+  if(ping===null){try{var p2=await nativeReq('https://www.google.com/generate_204','GET',undefined,10000);ping=Math.round(p2.ms)}catch(e){errs.push('ping2: '+e.message)}}
+  $('sres').textContent='Téléchargement… (ping '+(ping===null?'—':ping+' ms')+')';
+  var down=null,downSrc='';
+  var downs=[['Cloudflare 10 Mo','https://speed.cloudflare.com/__down?bytes=10000000'],['Hetzner 10 Mo','https://ash-speed.hetzner.com/10MB.bin'],['Tele2 10 Mo','https://speedtest.tele2.net/10MB.zip'],['OVH 10 Mo','https://proof.ovh.net/files/10Mb.dat']];
+  for(var j=0;j<downs.length&&down===null;j++){try{var d=await nativeReq(downs[j][1],'GET',undefined,60000);if(d.bytes>100000){down=(d.bytes*8/(d.ms/1000)/1e6).toFixed(1);downSrc=downs[j][0]}}catch(e){errs.push(downs[j][0]+': '+e.message)}}
+  if(down===null)throw new Error('téléchargement impossible ('+errs.join(' · ')+')');
+  $('sres').textContent='Envoi… (↓ '+down+' Mbps)';
+  var up=null;var payload=new Array(1000001).join('x');
+  try{var u=await nativeReq('https://speed.cloudflare.com/__up','POST',payload,60000);up=(1000000*8/(u.ms/1000)/1e6).toFixed(1)}catch(e){errs.push('upload: '+e.message)}
+  $('sres').innerHTML='<b>↓ '+down+' Mbps · ↑ '+(up===null?'—':up+' Mbps')+' · Ping '+(ping===null?'—':ping+' ms')+'</b><div class="small">Source: '+downSrc+(errs.length?' · '+errs.join(' · '):'')+'</div>';
+  var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');h.unshift({d:new Date().toLocaleString(),down:down,up:up||'—',ping:ping===null?'—':ping});localStorage.setItem('cr_speed',JSON.stringify(h.slice(0,30)));renderHist();
  }catch(e){$('sres').textContent='Speed test impossible: '+e.message}}
 function renderHist(){var h=JSON.parse(localStorage.getItem('cr_speed')||'[]');
  $('shist').innerHTML=h.map(function(x){return '<tr><td>'+x.d+'</td><td>'+x.down+'</td><td>'+x.up+'</td><td>'+x.ping+' ms</td></tr>'}).join('')||'<tr><td colspan="4">Aucun test</td></tr>'}
