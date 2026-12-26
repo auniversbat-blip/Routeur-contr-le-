@@ -4,6 +4,7 @@ const config: CapacitorConfig = {
   appName: 'Contrôle Routeur',
   webDir: 'www',
   server: { androidScheme: 'http', cleartext: true },
-  android: { allowMixedContent: true }
+  android: { allowMixedContent: true },
+  plugins: { CapacitorHttp: { enabled: true } }
 };
 export default config;

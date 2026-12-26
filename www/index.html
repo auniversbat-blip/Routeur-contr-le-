@@ -79,24 +79,36 @@ function setIp(v){$('ip').value=v}
 function show(id,msg){var e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function tab(t,btn){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});$(t).classList.add('on');document.querySelectorAll('nav button').forEach(function(x){x.classList.remove('on')});btn.classList.add('on');if(t==='speed')renderHist()}
 function base(){return 'http://'+S.ip}
-async function req(path,opts){opts=opts||{};var ctl=new AbortController();var to=setTimeout(function(){ctl.abort()},8000);
- try{var r=await fetch(base()+path,Object.assign({signal:ctl.signal,credentials:'include'},opts));clearTimeout(to);return r}
- catch(e){clearTimeout(to);throw new Error('Routeur injoignable à '+S.ip+' — vérifiez que vous êtes sur son Wi-Fi et que l\'IP est correcte.')}}
+function nativeHttp(){try{return window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp}catch(e){return null}}
+async function req(path,opts){opts=opts||{};var url=base()+path;
+ var headers=Object.assign({'Referer':base()+'/index.html','Origin':base()},opts.headers||{});
+ var nh=nativeHttp();
+ if(nh){try{var nr=await nh.request({url:url,method:opts.method||'GET',headers:headers,data:opts.body||undefined,connectTimeout:8000,readTimeout:8000});
+   var txt=(typeof nr.data==='string')?nr.data:JSON.stringify(nr.data);
+   return {status:nr.status,text:function(){return Promise.resolve(txt)}};
+  }catch(e){throw new Error('Routeur injoignable à '+S.ip+' (natif: '+((e&&e.message)||e)+') — vérifiez Wi-Fi/IP.')}}
+ var ctl=new AbortController();var to=setTimeout(function(){ctl.abort()},8000);
+ try{var r=await fetch(url,Object.assign({signal:ctl.signal,credentials:'include'},opts));clearTimeout(to);return r}
+ catch(e){clearTimeout(to);throw new Error('Routeur injoignable à '+S.ip+' ('+((e&&e.name)||'')+': '+((e&&e.message)||e)+') — vérifiez que vous êtes sur son Wi-Fi et que l\'IP est correcte.')}}
 async function goformGet(cmd){var r=await req('/goform/goform_get_cmd_process?isTest=false&cmd='+encodeURIComponent(cmd)+'&_='+Date.now());var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
-async function goformPost(params){var body=new URLSearchParams(Object.assign({isTest:'false'},params));
- var r=await req('/goform/goform_set_cmd_process',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
+async function goformPost(params,endpoint){var body=new URLSearchParams(Object.assign({isTest:'false'},params));
+ var r=await req(endpoint||'/goform/goform_set_cmd_process',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
  var t=await r.text();try{return JSON.parse(t)}catch(e){return {raw:t}}}
 function b64(s){return btoa(unescape(encodeURIComponent(s)))}
 async function connect(){S.ip=$('ip').value.trim();S.user=$('user').value.trim()||'admin';S.pass=$('pass').value;
  localStorage.setItem('cr_ip',S.ip);localStorage.setItem('cr_user',S.user);localStorage.setItem('cr_pass',S.pass);$('ip2').value=S.ip;
  show('lerr','');show('lok','Connexion en cours…');
- try{var res=await goformPost({goformId:'LOGIN',username:S.user,password:b64(S.pass)});
-  if(res&&(res.result==='0'||res.result===0)){show('lok','Connecté au routeur.');enter();return}
-  // Certains firmwares acceptent le mot de passe en clair
-  res=await goformPost({goformId:'LOGIN',username:S.user,password:S.pass});
-  if(res&&(res.result==='0'||res.result===0)){show('lok','Connecté au routeur.');enter();return}
-  show('lok','');show('lerr','Le routeur a répondu mais a refusé la connexion (code '+(res&&res.result)+'). Vérifiez admin / mot de passe, ou ouvrez l\'admin officiel pour comparer.');
- }catch(e){show('lok','');show('lerr',e.message)}}
+ var variants=[{goformId:'LOGIN',username:S.user,password:b64(S.pass)},
+   {goformId:'LOGIN',username:S.user,password:S.pass}];
+ var endpoints=['/goform/goform_set_cmd_process','/reqproc/proc_post'];
+ var lastErr='',lastRes=null;
+ for(var ei=0;ei<endpoints.length;ei++){for(var vi=0;vi<variants.length;vi++){
+  try{var res=await goformPost(variants[vi],endpoints[ei]);lastRes=res;
+   if(res&&(res.result==='0'||res.result===0||res.result==='success')){show('lok','Connecté au routeur.');enter();return}
+  }catch(e){lastErr=e.message}}}
+ show('lok','');
+ if(lastRes)show('lerr','Le routeur a répondu mais a refusé la connexion (réponse brute: '+JSON.stringify(lastRes).slice(0,300)+'). Vérifiez admin / mot de passe.');
+ else show('lerr',lastErr||'Routeur injoignable à '+S.ip)}
 function enter(){$('login').style.display='none';$('app').style.display='block';refresh()}
 function disconnect(){$('app').style.display='none';$('login').style.display='block'}
 function openAdmin(){S.ip=$('ip').value.trim();window.open(base()+'/','_blank')}
